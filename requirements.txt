@@ -1,0 +1,16 @@
+# Core
+numpy>=1.24
+httpx>=0.27
+PySide6>=6.6
+faster-whisper>=1.1.0
+webrtcvad-wheels>=2.0.14
+piper-tts>=1.3.0
+# Speaker detection (token-free ECAPA backend)
+torch>=2.2
+torchaudio>=2.2
+speechbrain>=1.0
+# Optional: pyannote backend (needs a Hugging Face token)
+# pyannote.audio>=3.3
+# Dev
+pytest>=8
+# ffmpeg (system package) lets --input-file read any audio/video format
