@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QCheckBox, QCombo
 from ..config import LANGUAGES, TTS_LANGUAGE, Settings, preferred_model
 from ..events import Caption
 from ..pipeline import Pipeline, PipelineCallbacks
-from ..translation.ollama_client import OllamaError, list_models
+from ..translation.ollama_client import OllamaError, list_models, model_capabilities
 from ..tts.piper_tts import PiperEngine, VoicePool, available_voices
 from .overlay import CaptionOverlay
 from .settings_dialog import SettingsDialog
@@ -43,6 +43,7 @@ class Bridge(QObject):
     speaker = Signal(str)
     error = Signal(str)
     models = Signal(list, str)
+    think_caps = Signal(str, object)    # model, set of capabilities or None when unknown
     state = Signal(str, str)
     route = Signal()
 
@@ -62,6 +63,7 @@ class MainWindow(QMainWindow):
         self.router = router
         self.transcript_factory = None       # set by main.py (phase 6): () -> TranscriptWriter | None
         self._captions: dict[int, Caption] = {}
+        self._open_thinking: set[int] = set()    # captions whose reasoning is expanded
         self._restart_pending = False
         self._stopping = False
         self._state = {"asr": "stopped", "mt": "", "voice": "off", "lag": ""}
@@ -75,6 +77,7 @@ class MainWindow(QMainWindow):
         self.bridge.speaker.connect(self._on_speaker)
         self.bridge.error.connect(self._on_error)
         self.bridge.models.connect(self._on_models)
+        self.bridge.think_caps.connect(self._on_think_caps)
         self.bridge.state.connect(self._on_state)
         self.bridge.route.connect(self._on_route)
 
@@ -119,6 +122,11 @@ class MainWindow(QMainWindow):
         refresh = nofocus(QToolButton(text="⟳"))
         refresh.setToolTip("Reload the list of installed Ollama models")
         refresh.clicked.connect(self.refresh_models)
+        self.think_cb = nofocus(QCheckBox("Think"))
+        self.think_cb.setChecked(self.s.ollama_think)
+        self.think_cb.setEnabled(False)          # until we know the model can think
+        self.think_cb.setToolTip("Checking whether this model has a thinking mode…")
+        self.think_cb.toggled.connect(self._think_toggled)
 
         self.target_combo = QComboBox()
         for code, name in LANGUAGES.items():
@@ -166,6 +174,7 @@ class MainWindow(QMainWindow):
         bar.addWidget(QLabel("Model:"))
         bar.addWidget(self.model_combo)
         bar.addWidget(refresh)
+        bar.addWidget(self.think_cb)
         bar.addSpacing(10)
         bar.addWidget(QLabel("Captions in:"))
         bar.addWidget(self.target_combo)
@@ -192,6 +201,8 @@ class MainWindow(QMainWindow):
 
         self.log_view = QTextBrowser()
         self.log_view.setOpenExternalLinks(False)
+        self.log_view.setOpenLinks(False)
+        self.log_view.anchorClicked.connect(self._on_log_link)
         self.log_view.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
 
         self.speakers = SpeakersPanel(self.s, self._voices, self.voice_pool.voice_for, self._preview_voice)
@@ -297,6 +308,7 @@ class MainWindow(QMainWindow):
         transcript = self.transcript_factory() if self.transcript_factory else None
         self.pipeline = Pipeline(self.s, cb, self.input_file, voice_pool=self.voice_pool,
                                  router=self.router, transcript=transcript)
+        self._apply_think()
         self.pipeline.start()
         self.start_btn.setText("■ Stop")
         self.pause_btn.setEnabled(True)
@@ -417,15 +429,36 @@ class MainWindow(QMainWindow):
             else:
                 body = (f"<span style='color:gray'>{original}</span> " if show_orig else "") + \
                        "<i style='color:gray'>translating…</i>"
+            if c.thinking:
+                body += self._thinking_html(c)
             rows.append(f"<p style='margin:4px 0 10px 0'>{head}<br>{body}</p>")
         sb = self.log_view.verticalScrollBar()
-        at_bottom = sb.value() >= sb.maximum() - 4
+        pos = sb.value()
+        at_bottom = pos >= sb.maximum() - 4
         self.log_view.setHtml("".join(rows))
-        if at_bottom:
-            sb.setValue(sb.maximum())
+        sb.setValue(sb.maximum() if at_bottom else pos)
+
+    def _thinking_html(self, c: Caption) -> str:
+        link = "<a href='think:{}' style='color:gray; text-decoration:none'>{} reasoning</a>"
+        if c.utterance_id not in self._open_thinking:
+            return "<br><span style='font-size:small'>" + link.format(c.utterance_id, "▸") + "</span>"
+        text = html.escape(c.thinking).replace("\n", "<br>")
+        return ("<br><span style='font-size:small'>" + link.format(c.utterance_id, "▾") +
+                f"<br><span style='color:gray'>{text}</span></span>")
+
+    def _on_log_link(self, url) -> None:
+        if url.scheme() != "think":
+            return
+        try:
+            uid = int(url.path())
+        except ValueError:
+            return
+        self._open_thinking ^= {uid}
+        self._render_log()
 
     def _clear(self) -> None:
         self._captions.clear()
+        self._open_thinking.clear()
         self._render_log()
         self.overlay.clear()
 
@@ -456,6 +489,7 @@ class MainWindow(QMainWindow):
         self.model_combo.setCurrentText(self.s.ollama_model)
         self.model_combo.blockSignals(False)
         self._render_state()
+        self._check_thinking()
         if err:
             self.statusBar().showMessage(err + " (is `ollama serve` running?)", 10000)
 
@@ -466,7 +500,53 @@ class MainWindow(QMainWindow):
         if self.pipeline and self.pipeline.running:
             self.pipeline.set_model(model)
         self._render_state()
+        self._check_thinking()
         self._save_soon()
+
+    # ------------------------------------------------------------ thinking
+    def _check_thinking(self) -> None:
+        """Ask Ollama (off the GUI thread) whether the chosen model has a thinking mode."""
+        url, model = self.s.ollama_url, self.s.ollama_model
+        self.think_cb.setEnabled(False)
+        if not model:
+            self.think_cb.setToolTip("Choose a model first")
+            return
+        self.think_cb.setToolTip("Checking whether this model has a thinking mode…")
+
+        def work():
+            caps = model_capabilities(url, model)
+            try:
+                self.bridge.think_caps.emit(model, caps)
+            except RuntimeError:  # window closed while we were waiting
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_think_caps(self, model: str, caps) -> None:
+        if model != self.s.ollama_model:      # the model changed while we were asking
+            return
+        if caps is None:
+            self.think_cb.setEnabled(True)
+            self.think_cb.setToolTip("Let the model reason before translating (slower). "
+                                     "Ollama did not say whether this model can think; "
+                                     "the setting is ignored if it cannot.")
+        elif "thinking" in caps:
+            self.think_cb.setEnabled(True)
+            self.think_cb.setToolTip("Let the model reason before translating: may be more accurate, "
+                                     "but slower. Click \"▸ reasoning\" under a caption to read it.")
+        else:
+            self.think_cb.setEnabled(False)
+            self.think_cb.setToolTip(f"{model} has no thinking mode")
+        self._apply_think()
+
+    def _think_toggled(self, on: bool) -> None:
+        self.s.ollama_think = on
+        self._apply_think()
+        self._save_soon()
+
+    def _apply_think(self) -> None:
+        if self.pipeline:
+            self.pipeline.set_think(self.think_cb.isChecked() and self.think_cb.isEnabled())
 
     # ------------------------------------------------------------ toggles
     def _target_changed(self, _i: int) -> None:

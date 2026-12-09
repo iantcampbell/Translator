@@ -203,6 +203,7 @@ class Settings:
     translation_style: str = "documentary"  # "documentary" | "literal"
     translation_temperature: float = 0.3
     keep_model_loaded: bool = False       # False: unload the Ollama model on Stop to free VRAM
+    ollama_think: bool = False            # let thinking models reason before answering (slower)
     call_context: str = ""                # one line about the call, added to the translation prompt
     glossary_path: str = ""               # text file of "source = target" lines
     whisper_prompt: str = ""              # names/terms that help Whisper spell them

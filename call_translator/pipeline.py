@@ -104,6 +104,7 @@ class Pipeline:
         self.segmenter = None
         self.ducker = None
         self.translator = None
+        self.think = settings.ollama_think    # effective thinking mode (the UI turns it off for models without one)
         self.voice_pool = voice_pool
         self._player = None
         self._tts_engine = None
@@ -203,6 +204,12 @@ class Pipeline:
 
             threading.Thread(target=swap, daemon=True).start()
 
+    def set_think(self, on: bool) -> None:
+        """Thinking mode for the translation model; applies from the next line."""
+        self.think = on
+        if self.translator:
+            self.translator.think = on
+
     def set_duck_volume(self, percent: int) -> None:
         self.s.duck_volume = percent
         if self.ducker:
@@ -259,7 +266,7 @@ class Pipeline:
             except Exception as exc:
                 log.warning("Ollama unavailable at start: %s", exc)
         self.translator = OllamaTranslator(s.ollama_url, s.ollama_model, s.translation_style,
-                                           s.translation_temperature)
+                                           s.translation_temperature, think=self.think)
         if s.ollama_model:
             self.cb.on_state("mt", f"loading {s.ollama_model}")
             self.cb.on_status(f"Loading {s.ollama_model} in Ollama…")
@@ -472,6 +479,7 @@ class Pipeline:
             return
         cap.translation = text
         cap.model = self.translator.model
+        cap.thinking = getattr(self.translator, "last_thinking", "")
         self._history.append((tr.speaker_id, tr.text, text))
         self._finish(cap, tr.started_at)
         if self.s.tts_enabled and self.s.tts_allowed() and text and not self.voice_failed:

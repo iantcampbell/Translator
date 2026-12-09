@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.0: thinking mode controls
+
+### Thinking mode
+- **Think** checkbox next to the model on the main window, off by default. It lets models
+  with a thinking mode (qwen3, deepseek-r1, gpt-oss, gemma4…) reason before they translate.
+  The app asks Ollama (`/api/show` capabilities) whether the chosen model can think, and greys
+  the box out when it can't. The setting is saved (`ollama_think`) and applies from the next
+  line, without restarting captions.
+- The model's reasoning is kept with each caption: click **▸ reasoning** under a caption in
+  the log to show or hide it. It isn't shown in the overlay, spoken, or written to transcripts.
+- With thinking on, requests use `num_ctx 8192` and `num_predict 4096`, so the reasoning
+  doesn't cut off the translation. Off keeps `4096` / `160`.
+- gpt-oss can't switch reasoning off, so it gets `think: "low"` when off and `"medium"` when on,
+  and always the larger token budget.
+- Fixed: once one model rejected the `think` flag, it was never sent again, even after
+  switching to a model that supports it. Changing the model now resets this.
+- The caption log keeps its scroll position when re-drawn while scrolled up.
+
 ## 0.2.0: vn-live features ported
 
 ### Phase 1: accuracy

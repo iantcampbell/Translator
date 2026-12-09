@@ -32,7 +32,7 @@ Run it again after changing the code. Your settings are kept. You also need
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"             # add [pyannote] for the pyannote backend
 python scripts/download_voices.py
-pytest                              # 62 tests, no audio hardware or models needed
+pytest                              # 70 tests, no audio hardware or models needed
 ./run.sh                            # or: python -m call_translator
 ```
 
@@ -58,6 +58,7 @@ pytest                              # 62 tests, no audio hardware or models need
 | Start / Stop | Loads the models and starts captioning; Stop frees the Ollama model's VRAM |
 | Pause (Space) | Stops captioning without unloading anything |
 | Model | Ollama model used for translation (also shown in the status bar) |
+| Think | Lets the model reason before it translates (off by default). Slower, sometimes more accurate. Greyed out for models without a thinking mode. Click **▸ reasoning** under a caption to read the reasoning |
 | Captions in | Caption language. The voice is English only |
 | Speak translation (D) | Reads translations aloud. Speech that isn't English is turned down while it does |
 | Show original (V) | Shows the original text under each translation |
@@ -143,7 +144,7 @@ If loading fails, the app falls back to the ECAPA backend.
 | `audio/file_source.py` | Replays any file in real time | `ffmpeg` / `wave` |
 | `asr/whisper_asr.py` | Transcription, expected-language check, segment and hallucination filters | `faster-whisper` |
 | `diarization/` | Online speaker tracking: ECAPA (no token) or pyannote embeddings, cosine clustering | `speechbrain` / `pyannote.audio` |
-| `translation/` | Ollama client with reply checks and retry, prompt with context and glossary, glossary file | `httpx` |
+| `translation/` | Ollama client with reply checks and retry, thinking-mode detection and toggle, prompt with context and glossary, glossary file | `httpx` |
 | `tts/piper_tts.py` | Piper synthesis, per-speaker voice pool, catch-up speed | `piper-tts` |
 | `transcript.py` | Session transcripts (.txt, optional .srt) | |
 | `instance.py` | One copy at a time, commands from `--toggle`, notifications | |

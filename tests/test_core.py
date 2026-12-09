@@ -121,3 +121,65 @@ def test_ollama_translate_and_think_fallback(monkeypatch):
     text, _ = t.translate("Tôi sinh ra ở Huế.", "vi", "en")
     assert text == "I was born in Hue."
     assert "think" in calls[0] and "think" not in calls[1]
+
+
+def _chat_client(replies, seen):
+    def handler(req: httpx.Request):
+        body = json.loads(req.content)
+        seen.append(body)
+        return httpx.Response(200, json={"message": next(replies)})
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_thinking_off_by_default():
+    seen = []
+    t = ollama_client.OllamaTranslator("http://ollama", "qwen3:8b")
+    t._client = _chat_client(iter([{"content": "I was born in Hue."}]), seen)
+    t.translate("Tôi sinh ra ở Huế.", "vi", "en")
+    assert seen[0]["think"] is False and seen[0]["options"]["num_predict"] == ollama_client.NUM_PREDICT
+    assert t.last_thinking == ""
+
+
+def test_thinking_on_keeps_reasoning_and_raises_budget():
+    seen = []
+    t = ollama_client.OllamaTranslator("http://ollama", "qwen3:8b", think=True)
+    t._client = _chat_client(iter([{"content": "I was born in Hue.", "thinking": "Huế is a city."}]), seen)
+    text, _ = t.translate("Tôi sinh ra ở Huế.", "vi", "en")
+    assert text == "I was born in Hue." and t.last_thinking == "Huế is a city."
+    assert seen[0]["think"] is True
+    assert seen[0]["options"]["num_predict"] == ollama_client.NUM_PREDICT_THINKING
+    assert seen[0]["options"]["num_ctx"] == ollama_client.NUM_CTX_THINKING
+
+
+def test_inline_think_tags_become_reasoning():
+    t = ollama_client.OllamaTranslator("http://ollama", "deepseek-r1:8b", think=True)
+    t._client = _chat_client(iter([{"content": "<think>short</think>\nHello."}]), [])
+    text, _ = t.translate("Xin chào anh.", "vi", "en")
+    assert text == "Hello." and t.last_thinking == "short"
+
+
+def test_gpt_oss_uses_levels():
+    seen = []
+    t = ollama_client.OllamaTranslator("http://ollama", "gpt-oss:20b")
+    t._client = _chat_client(iter([{"content": "Hello."}, {"content": "Hello."}]), seen)
+    t.translate("Xin chào anh.", "vi", "en")
+    t.think = True
+    t.translate("Xin chào anh.", "vi", "en")
+    assert [b["think"] for b in seen] == ["low", "medium"]
+
+
+def test_model_change_retries_think_flag():
+    t = ollama_client.OllamaTranslator("http://ollama", "gemma3:4b")
+    t._send_think = False                 # gemma rejected the flag earlier
+    t.model = "qwen3:8b"
+    assert t._send_think
+
+
+def test_model_capabilities(monkeypatch):
+    def fake_post(url, json, timeout):
+        caps = {"qwen3:8b": ["completion", "thinking"], "old": None}[json["model"]]
+        return httpx.Response(200, json={"capabilities": caps} if caps else {},
+                              request=httpx.Request("POST", url))
+    monkeypatch.setattr(ollama_client.httpx, "post", fake_post)
+    assert ollama_client.model_capabilities("http://o", "qwen3:8b") == {"completion", "thinking"}
+    assert ollama_client.model_capabilities("http://o", "old") is None

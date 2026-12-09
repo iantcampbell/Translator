@@ -56,6 +56,8 @@ def app(tmp_path, monkeypatch):
 def window(app, tmp_path, monkeypatch):
     from call_translator.ui import main_window as mw
     monkeypatch.setattr(mw, "list_models", lambda url: ["gemma3:12b", "qwen2.5:7b", "qwen2.5:14b"])
+    monkeypatch.setattr(mw, "model_capabilities",
+                        lambda url, model: {"completion", "thinking"} if "qwen3" in model else {"completion"})
     monkeypatch.setattr(Settings, "save", lambda self, path=None: None)
     s = Settings(hardware_profile="nvidia_8gb")
     w = mw.MainWindow(s, router=FakeRouter())
@@ -171,3 +173,35 @@ def test_settings_dialog_roundtrip(app):
                          else Qt.CheckState.Unchecked)
     d._accept()
     assert s.expected_languages == ["vi"]
+
+
+def _wait(app, cond, seconds=3):
+    import time
+    deadline = time.time() + seconds
+    while not cond() and time.time() < deadline:
+        _pump(app)
+    return cond()
+
+
+def test_think_toggle_follows_model_capabilities(app, window):
+    assert not window.s.ollama_think and not window.think_cb.isChecked()     # off by default
+    assert _wait(app, lambda: window.s.ollama_model == "qwen2.5:7b")
+    _pump(app)
+    assert not window.think_cb.isEnabled()                                    # qwen2.5 cannot think
+    window.model_combo.addItem("qwen3:8b")
+    window.model_combo.setCurrentText("qwen3:8b")
+    assert _wait(app, window.think_cb.isEnabled)
+    window.think_cb.setChecked(True)
+    assert window.s.ollama_think
+
+
+def test_reasoning_expands_under_caption(app, window):
+    from PySide6.QtCore import QUrl
+    cap = Caption(5, "Speaker 1", "Xin chào", "vi", "Hello.", "en", thinking="Greeting <polite>")
+    window._on_caption(cap, True)
+    assert "reasoning" in window.log_view.toPlainText()
+    assert "Greeting" not in window.log_view.toPlainText()
+    window._on_log_link(QUrl("think:5"))
+    assert "Greeting <polite>" in window.log_view.toPlainText()
+    window._on_log_link(QUrl("think:5"))
+    assert "Greeting" not in window.log_view.toPlainText()
