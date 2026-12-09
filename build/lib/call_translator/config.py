@@ -269,7 +269,7 @@ class Settings:
     overlay_lines: int = 2
     show_original: bool = True
 
-    # Speakers: "Speaker 1" -> {name, voice}
+    # Speakers: "Speaker 1" -> {name, voice}. For this session only (see SESSION_ONLY).
     speakers: dict[str, SpeakerOverride] = field(default_factory=dict)
 
     # ---- derived helpers -------------------------------------------------
@@ -297,20 +297,19 @@ class Settings:
             return cls()
         _migrate(raw)
         known = {f.name for f in fields(cls)}
-        kwargs = {k: v for k, v in raw.items() if k in known}
-        speakers = kwargs.pop("speakers", {}) or {}
-        s = cls(**kwargs)
-        s.speakers = {
-            k: SpeakerOverride(**{kk: vv for kk, vv in v.items() if kk in ("name", "voice")})
-            for k, v in speakers.items()
-        }
-        return s
+        kwargs = {k: v for k, v in raw.items() if k in known and k not in SESSION_ONLY}
+        return cls(**kwargs)
 
     def save(self, path: Path = SETTINGS_PATH) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(asdict(self), indent=2, ensure_ascii=False))
+        data = {k: v for k, v in asdict(self).items() if k not in SESSION_ONLY}
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False))
         tmp.replace(path)
+
+
+# Kept while the app is open but never saved: speakers start fresh on every launch.
+SESSION_ONLY = ("speakers",)
 
 
 def _migrate(raw: dict) -> None:

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: call-translator
-Version: 0.2.0
+Version: 0.3.0
 Summary: Live VOIP/desktop audio translation with speaker labels, caption overlay and TTS
 Requires-Python: >=3.10
 Requires-Dist: numpy>=1.24
