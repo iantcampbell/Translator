@@ -79,6 +79,7 @@ def test_pipeline_file_mode(tmp_path, monkeypatch):
     monkeypatch.setattr(backends, "Diarizer", FakeDiarizer)
     monkeypatch.setattr(ollama_client, "OllamaTranslator", FakeTranslator)
     monkeypatch.setattr(ollama_client, "list_models", lambda url: ["qwen2.5:7b"])
+    monkeypatch.setattr(ollama_client, "unload_other_models", lambda url, keep: [])
     import call_translator.audio.segmenter as segmod
     monkeypatch.setattr(segmod, "webrtcvad", None)
 

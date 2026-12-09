@@ -37,6 +37,9 @@ def build_messages(text: str, src: str, tgt: str, style: str,
     """
     template = DOCUMENTARY_STYLE if style == "documentary" else LITERAL_STYLE
     system = template.format(src=language_name(src), tgt=language_name(tgt))
+    if tgt not in ("zh", "ja", "ko"):
+        system += (f"\n\nWrite the whole translation in {language_name(tgt)} only. Never switch to "
+                   "Chinese or any other language, even partway through a long line.")
     if call_context.strip():
         system += f"\n\nAbout this conversation: {call_context.strip()}"
     if glossary.strip():

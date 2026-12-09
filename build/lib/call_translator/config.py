@@ -77,8 +77,10 @@ HARDWARE_PROFILES: dict[str, HardwareProfile] = {
     for p in [
         HardwareProfile(
             "nvidia_12gb", "NVIDIA GPU, 12 GB+ VRAM",
-            "large-v3", "cuda", "float16", "cuda",
-            note="Best accuracy. Leaves room for a 7-8B Ollama model.",
+            "large-v3-turbo", "cuda", "float16", "cuda",
+            note="large-v3-turbo: close to large-v3's accuracy at several times the speed. "
+                 "Leaves room for a 14B Ollama model. Set the Whisper override to large-v3 "
+                 "for the last bit of accuracy.",
         ),
         HardwareProfile(
             "nvidia_8gb", "NVIDIA GPU, 8 GB VRAM",
@@ -120,6 +122,24 @@ def detect_hardware_profile() -> str:
         pass
     cores = os.cpu_count() or 4
     return "cpu_strong" if cores >= 8 else "cpu_light"
+
+
+def gpu_memory_note() -> str:
+    """e.g. "The GPU had 0.1 of 16.0 GB free." (empty when nvidia-smi is unavailable)."""
+    import shutil
+    import subprocess
+
+    if not shutil.which("nvidia-smi"):
+        return ""
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.free,memory.total", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=5, check=True,
+        ).stdout.splitlines()[0]
+        free, total = (float(x) / 1024 for x in out.split(","))
+    except Exception:
+        return ""
+    return f"The GPU had {free:.1f} of {total:.1f} GB free."
 
 
 def _nvidia_vram_gb() -> float | None:
@@ -203,6 +223,8 @@ class Settings:
     translation_style: str = "documentary"  # "documentary" | "literal"
     translation_temperature: float = 0.3
     keep_model_loaded: bool = False       # False: unload the Ollama model on Stop to free VRAM
+    ollama_think: bool = False            # let thinking models reason before answering (slower)
+    unload_other_models: bool = True      # on Start, unload other Ollama models to free GPU memory
     call_context: str = ""                # one line about the call, added to the translation prompt
     glossary_path: str = ""               # text file of "source = target" lines
     whisper_prompt: str = ""              # names/terms that help Whisper spell them

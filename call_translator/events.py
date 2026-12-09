@@ -49,6 +49,8 @@ class Caption:
     merged_ids: list[int] = field(default_factory=list)  # captions folded into this one (UI removes them)
     failed: bool = False             # translation could not be produced (Ollama down); show the original
     thinking: str = ""               # the model's reasoning behind the translation (thinking mode)
+    asr_ms: int = 0                  # time Whisper took for this line
+    mt_ms: int = 0                   # time Ollama took to translate it
 
     @property
     def needs_translation(self) -> bool:

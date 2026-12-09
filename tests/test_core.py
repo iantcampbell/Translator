@@ -183,3 +183,82 @@ def test_model_capabilities(monkeypatch):
     monkeypatch.setattr(ollama_client.httpx, "post", fake_post)
     assert ollama_client.model_capabilities("http://o", "qwen3:8b") == {"completion", "thinking"}
     assert ollama_client.model_capabilities("http://o", "old") is None
+
+
+def test_stops_at_first_line_break_unless_thinking():
+    seen = []
+    t = ollama_client.OllamaTranslator("http://ollama", "qwen2.5:14b")
+    t._client = _chat_client(iter([{"content": "Hello."}, {"content": "Hello."}]), seen)
+    t.translate("Xin chào anh.", "vi", "en")
+    assert seen[0]["options"]["stop"] == ["\n"]
+    t.think = True
+    t.translate("Xin chào anh.", "vi", "en")
+    assert "stop" not in seen[1]["options"]
+
+
+def test_stop_misfire_resends_without_stop():
+    seen = []
+    t = ollama_client.OllamaTranslator("http://ollama", "deepseek-r1:8b")
+    t._client = _chat_client(iter([{"content": "<think>hmm"},
+                                   {"content": "<think>hmm\nok</think>\nHello."}]), seen)
+    text, _ = t.translate("Xin chào anh.", "vi", "en")
+    assert text == "Hello." and "stop" in seen[0]["options"] and "stop" not in seen[1]["options"]
+    assert not t._use_stop
+    t.model = "qwen2.5:7b"
+    assert t._use_stop                     # a new model gets the stop again
+
+
+def test_retry_tells_model_about_chinese():
+    seen = []
+    t = ollama_client.OllamaTranslator("http://ollama", "qwen2.5:14b")
+    t._client = _chat_client(iter([{"content": "Hello to all the 学员们"}, {"content": "Hello to all the students."}]),
+                             seen)
+    text, _ = t.translate("Xin chào các học viên.", "vi", "en")
+    assert text == "Hello to all the students." and t.retries == 1
+    assert "Chinese" not in seen[0]["messages"][-1]["content"]
+    assert "contained Chinese" in seen[1]["messages"][-1]["content"]
+    assert "Never switch to Chinese" in seen[0]["messages"][0]["content"]
+
+
+def test_unload_other_models(monkeypatch):
+    loaded = ["qwen4:35b-a3b", "qwen2.5:14b-translator", "gemma4"]
+    posted = []
+
+    def fake_get(url, timeout):
+        return httpx.Response(200, json={"models": [{"name": m if ":" in m else m + ":latest"} for m in loaded]},
+                              request=httpx.Request("GET", url))
+
+    def fake_post(url, json, timeout):
+        posted.append(json)
+        loaded.remove(json["model"].removesuffix(":latest"))
+        return httpx.Response(200, json={}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(ollama_client.httpx, "get", fake_get)
+    monkeypatch.setattr(ollama_client.httpx, "post", fake_post)
+    freed = ollama_client.unload_other_models("http://o", keep="qwen2.5:14b-translator")
+    assert freed == ["qwen4:35b-a3b", "gemma4:latest"] and loaded == ["qwen2.5:14b-translator"]
+    assert all(p["keep_alive"] == 0 for p in posted)
+
+
+def test_unload_other_models_survives_ollama_down(monkeypatch):
+    def boom(*a, **k):
+        raise httpx.ConnectError("down")
+    monkeypatch.setattr(ollama_client.httpx, "get", boom)
+    assert ollama_client.unload_other_models("http://o", keep="m") == []
+
+
+def test_whisper_cpu_fallback_is_reported(monkeypatch):
+    fw = __import__("pytest").importorskip("faster_whisper")
+    from call_translator.asr import whisper_asr
+    from call_translator.config import HARDWARE_PROFILES
+
+    class FakeModel:
+        def __init__(self, model, device, compute_type, **kw):
+            if device == "cuda":
+                raise RuntimeError("CUDA failed with error out of memory")
+            self.device = device
+
+    monkeypatch.setattr(fw, "WhisperModel", FakeModel)
+    asr = whisper_asr.WhisperASR(HARDWARE_PROFILES["nvidia_12gb"])
+    assert asr.device == "cpu" and asr.fallback_reason == "GPU out of memory"
+    assert asr.model_name == "large-v3-turbo"

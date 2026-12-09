@@ -205,3 +205,18 @@ def test_reasoning_expands_under_caption(app, window):
     assert "Greeting <polite>" in window.log_view.toPlainText()
     window._on_log_link(QUrl("think:5"))
     assert "Greeting" not in window.log_view.toPlainText()
+
+
+def test_cpu_fallback_and_timings_in_status_bar(app, window):
+    window._on_state("device", "CPU, slow (GPU out of memory)")
+    window._on_state("timing", "speech 0.5 s · translation 1.5 s")
+    assert "CPU, slow" in window.asr_lbl.text() and "d32f2f" in window.asr_lbl.styleSheet()
+    assert window.timing_lbl.text() == "Speech 0.5 s · translation 1.5 s"
+    window._on_state("device", "")
+    assert "CPU" not in window.asr_lbl.text() and not window.asr_lbl.styleSheet()
+
+
+def test_caption_shows_stage_times(app, window):
+    window._on_caption(Caption(9, "Speaker 1", "Xin chào", "vi", "Hello.", "en",
+                               latency_ms=2300, asr_ms=400, mt_ms=1600), True)
+    assert "2.3s (speech 0.4 · translation 1.6)" in window.log_view.toPlainText()

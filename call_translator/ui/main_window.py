@@ -48,6 +48,14 @@ class Bridge(QObject):
     route = Signal()
 
 
+def _timing_text(c: Caption) -> str:
+    """ · 2.3s (speech 0.4 · translation 1.6)"""
+    if not c.latency_ms:
+        return ""
+    parts = [f"{label} {ms / 1000:.1f}" for label, ms in (("speech", c.asr_ms), ("translation", c.mt_ms)) if ms]
+    return f" · {c.latency_ms / 1000:.1f}s" + (f" ({' · '.join(parts)})" if parts else "")
+
+
 def _typing_widget(w) -> bool:
     if isinstance(w, (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox)):
         return not isinstance(w, QTextBrowser)
@@ -66,7 +74,7 @@ class MainWindow(QMainWindow):
         self._open_thinking: set[int] = set()    # captions whose reasoning is expanded
         self._restart_pending = False
         self._stopping = False
-        self._state = {"asr": "stopped", "mt": "", "voice": "off", "lag": ""}
+        self._state = {"asr": "stopped", "mt": "", "voice": "off", "lag": "", "device": "", "timing": ""}
         self.voice_pool = VoicePool(settings.voice_pool, {k: v.voice for k, v in settings.speakers.items()})
         self._preview_engine: PiperEngine | None = None
         self.sound_panel = None
@@ -228,9 +236,11 @@ class MainWindow(QMainWindow):
         self.model_lbl.setStyleSheet("font-weight: 600;")
         self.voice_lbl = QLabel()
         self.lag_lbl = QLabel()
+        self.timing_lbl = QLabel()
+        self.timing_lbl.setToolTip("Average time each stage took over the last few lines")
         sb = self.statusBar()
         sb.addWidget(self.route_lbl, 1)
-        for w in (self.asr_lbl, self.voice_lbl, self.lag_lbl, self.model_lbl):
+        for w in (self.asr_lbl, self.voice_lbl, self.lag_lbl, self.timing_lbl, self.model_lbl):
             sb.addPermanentWidget(w)
 
         for keys in ("Ctrl++", "Ctrl+=", "Ctrl+Shift+="):
@@ -356,7 +366,7 @@ class MainWindow(QMainWindow):
             self.start_btn.setEnabled(True)
             self.pause_btn.setEnabled(False)
             self.pause_btn.setText("❚❚ Pause")
-            self._state.update(asr="stopped", lag="")
+            self._state.update(asr="stopped", lag="", device="", timing="")
             if self.pipeline and self.pipeline.voice_failed:
                 self._state["voice"] = "off"
             self._render_state()
@@ -372,7 +382,16 @@ class MainWindow(QMainWindow):
 
     def _render_state(self) -> None:
         st = self._state
-        self.asr_lbl.setText(f"Speech: {st['asr']}")
+        if st["device"]:
+            self.asr_lbl.setText(f"Speech: {st['asr']} · <b>{html.escape(st['device'])}</b>")
+            self.asr_lbl.setStyleSheet("color: #d32f2f;")
+            self.asr_lbl.setToolTip("Whisper could not use the GPU. Free GPU memory (close other GPU "
+                                    "programs or Ollama models), then press Stop and Start.")
+        else:
+            self.asr_lbl.setText(f"Speech: {st['asr']}")
+            self.asr_lbl.setStyleSheet("")
+            self.asr_lbl.setToolTip("")
+        self.timing_lbl.setText(st["timing"].capitalize() if st["timing"] else "")
         self.voice_lbl.setText(f"Voice: {st['voice']}")
         self.lag_lbl.setText(f"Delay {st['lag']} s" if st["lag"] else "")
         mt = st["mt"]
@@ -415,8 +434,7 @@ class MainWindow(QMainWindow):
             color = speaker_color(c.speaker_id)
             lang = LANGUAGES.get(c.language, c.language)
             head = (f"<span style='color:{color}; font-weight:600'>{name}</span> "
-                    f"<span style='color:gray; font-size:small'>[{lang}]"
-                    f"{f' · {c.latency_ms/1000:.1f}s' if c.latency_ms else ''}</span>")
+                    f"<span style='color:gray; font-size:small'>[{lang}]{_timing_text(c)}</span>")
             original = html.escape(c.original)
             if c.translation is None:          # already in the caption language
                 body = original

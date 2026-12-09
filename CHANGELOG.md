@@ -1,6 +1,25 @@
 # Changelog
 
-## 0.3.0: thinking mode controls
+## 0.3.0: thinking mode and speed
+
+### Speed
+- **GPU memory is freed on Start:** other models Ollama has loaded are unloaded before captions
+  start (Settings → Translation → "Unload other Ollama models when captions start", on by
+  default). A model left loaded by another app had filled the GPU and pushed Whisper onto the CPU.
+- **CPU fallback is shown:** when Whisper can't load on the GPU, the status bar shows
+  "CPU, slow" in red and the app says why and how much GPU memory was free. Before, it fell back
+  silently.
+- **The NVIDIA 12 GB+ profile uses large-v3-turbo** instead of large-v3: several times faster
+  and about 2 GB less GPU memory, with slightly lower accuracy. Put `large-v3` in Settings →
+  Performance → Whisper model override to go back. The turbo model (~1.6 GB) downloads on the
+  first Start.
+- **Stage timings:** the status bar shows the average time for speech recognition and
+  translation over the last few lines, and each caption shows its own breakdown.
+- **Replies stop at the first line break** (only the first line was ever used). Models whose
+  reply starts with a line break or inline `<think>` are detected and get full replies instead.
+- **Fewer Chinese replies:** the prompt now forbids switching to another language partway
+  through a long line. When a retry is needed, the model is told what was wrong (e.g. "your
+  reply contained Chinese characters") instead of being asked the same thing again.
 
 ### Thinking mode
 - **Think** checkbox next to the model on the main window, off by default. It lets models

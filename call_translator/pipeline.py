@@ -116,6 +116,8 @@ class Pipeline:
         self.input_done = threading.Event()
         self._busy = {"asr": False, "mt": False, "tts": False}   # stages working on an item
         self._lags: collections.deque[float] = collections.deque(maxlen=5)
+        self._asr_times: collections.deque[int] = collections.deque(maxlen=5)   # ms per speech chunk
+        self._mt_times: collections.deque[int] = collections.deque(maxlen=5)    # ms per translation
         from .translation.glossary import Glossary
         self.glossary = Glossary(settings.glossary_path)
 
@@ -250,7 +252,7 @@ class Pipeline:
         from .audio.ducking import Ducker
         from .audio.segmenter import Segmenter
         from .diarization.backends import Diarizer
-        from .translation.ollama_client import OllamaTranslator, list_models
+        from .translation.ollama_client import OllamaTranslator, list_models, unload_other_models
         from .tts.piper_tts import PiperEngine, VoicePool
 
         s = self.s
@@ -265,6 +267,11 @@ class Pipeline:
                 s.ollama_model = preferred_model(models, hw.key) if models else ""
             except Exception as exc:
                 log.warning("Ollama unavailable at start: %s", exc)
+        if s.unload_other_models and s.ollama_model:
+            self.cb.on_status("Freeing GPU memory…")
+            freed = unload_other_models(s.ollama_url, keep=s.ollama_model)
+            if freed:
+                self.cb.on_status(f"Unloaded {', '.join(freed)} from Ollama to free GPU memory")
         self.translator = OllamaTranslator(s.ollama_url, s.ollama_model, s.translation_style,
                                            s.translation_temperature, think=self.think)
         if s.ollama_model:
@@ -280,6 +287,15 @@ class Pipeline:
         self.cb.on_state("asr", "loading speech model")
         self.cb.on_status(f"Loading speech model ({hw.label})…")
         self._asr = WhisperASR(hw, s.asr_model_override)
+        fallback = getattr(self._asr, "fallback_reason", "")
+        if fallback:
+            from .config import gpu_memory_note
+            self.cb.on_state("device", f"CPU, slow ({fallback})")
+            self.cb.on_error(f"Speech recognition is running on the CPU and will be slow: "
+                             f"{fallback}. {gpu_memory_note()} "
+                             "Close other GPU programs or Ollama models, then Stop and Start.")
+        else:
+            self.cb.on_state("device", "")
         self.cb.on_status("Loading speaker model…")
         self._diar = Diarizer(s.diarization_backend, hw.embed_device, s.hf_token,
                               s.speaker_threshold, s.max_speakers)
@@ -401,6 +417,8 @@ class Pipeline:
             log.exception("ASR failed")
             self.cb.on_error(f"Speech recognition error: {exc}")
             return
+        self._asr_times.append(r.elapsed_ms)
+        self._timing_state()
         if is_hallucination(r.text):
             return
         if speaker not in self._known_speakers:
@@ -413,7 +431,8 @@ class Pipeline:
         self.ducker.on_language(is_target)
         cap = Caption(first.id, speaker, r.text, r.language,
                       None if is_target else "", self.s.target_language,
-                      model=self.s.ollama_model, started_at=first.started_at, duration=duration)
+                      model=self.s.ollama_model, started_at=first.started_at, duration=duration,
+                      asr_ms=r.elapsed_ms)
         if is_target:
             # Already in the target language: caption only, the original audio is the "voice".
             self._finish(cap, first.started_at)
@@ -465,7 +484,7 @@ class Pipeline:
         self.glossary.set_path(self.s.glossary_path)
         ctx = list(self._history)[-self.s.resolved_latency().context_lines:]
         try:
-            text, _ = self.translator.translate(tr.text, tr.language, cap.target_language, ctx,
+            text, mt_ms = self.translator.translate(tr.text, tr.language, cap.target_language, ctx,
                                                 call_context=self.s.call_context,
                                                 glossary=self.glossary.prompt_text())
         except Exception as exc:
@@ -479,11 +498,23 @@ class Pipeline:
             return
         cap.translation = text
         cap.model = self.translator.model
+        cap.mt_ms = mt_ms
+        self._mt_times.append(mt_ms)
+        self._timing_state()
         cap.thinking = getattr(self.translator, "last_thinking", "")
         self._history.append((tr.speaker_id, tr.text, text))
         self._finish(cap, tr.started_at)
         if self.s.tts_enabled and self.s.tts_allowed() and text and not self.voice_failed:
             self._tts_q.put((cap, time.monotonic()))
+
+    def _timing_state(self) -> None:
+        """Average time of each stage over the last few lines, for the status bar."""
+        parts = []
+        if self._asr_times:
+            parts.append(f"speech {sum(self._asr_times) / len(self._asr_times) / 1000:.1f} s")
+        if self._mt_times:
+            parts.append(f"translation {sum(self._mt_times) / len(self._mt_times) / 1000:.1f} s")
+        self.cb.on_state("timing", " · ".join(parts))
 
     def _finish(self, cap: Caption, started_at: float) -> None:
         cap.latency_ms = int((time.time() - started_at) * 1000)

@@ -63,3 +63,12 @@ def test_voice_state_text():
     p.voice_failed = "needs the virtual output device"
     p._voice_state()
     assert states["voice"].startswith("off (needs")
+
+
+def test_stage_timings_are_averaged():
+    states = []
+    p = Pipeline(Settings(), PipelineCallbacks(on_state=lambda k, v: states.append((k, v))))
+    p._asr_times.extend([400, 600])
+    p._mt_times.extend([1000, 2000])
+    p._timing_state()
+    assert states[-1] == ("timing", "speech 0.5 s · translation 1.5 s")

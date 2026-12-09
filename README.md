@@ -32,7 +32,7 @@ Run it again after changing the code. Your settings are kept. You also need
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"             # add [pyannote] for the pyannote backend
 python scripts/download_voices.py
-pytest                              # 70 tests, no audio hardware or models needed
+pytest                              # 79 tests, no audio hardware or models needed
 ./run.sh                            # or: python -m call_translator
 ```
 
@@ -68,7 +68,14 @@ pytest                              # 70 tests, no audio hardware or models need
 | Settings… | Hardware profile, speed vs accuracy, languages spoken, glossary, names and terms, speaker detection, voices, window, transcripts. Settings marked * restart captions automatically |
 
 Status bar: the route (e.g. `ZOOM VoiceEngine → Headphones`), speech state, voice state,
-average delay, and the translation model.
+average delay, how long speech recognition and translation each take, and the translation
+model. Each caption in the log shows the same breakdown, e.g. `2.3s (speech 0.4 · translation 1.6)`.
+
+If the GPU is out of memory when captions start, Whisper runs on the CPU instead and is many
+times slower. The status bar then shows **Speech: … · CPU, slow** in red, with how much GPU
+memory was free. To avoid this, the app unloads other Ollama models when captions start
+(Settings → Translation → "Unload other Ollama models"). If something else is using the GPU,
+close it and press Stop and Start.
 
 Other commands:
 - `call-translator --toggle [--speak]` starts or stops captions in the open window, or opens it and starts. This is what the shortcuts run.
@@ -157,7 +164,7 @@ Pick one in **Settings → Performance**, or leave it on Auto. Auto uses `nvidia
 
 | Profile | Whisper | Device | Ollama model picked automatically |
 |---|---|---|---|
-| NVIDIA 12 GB+ | large-v3 | CUDA fp16 | up to 14b |
+| NVIDIA 12 GB+ | large-v3-turbo | CUDA fp16 | up to 14b |
 | NVIDIA 8 GB | large-v3-turbo | CUDA int8_fp16 | up to 8b |
 | NVIDIA 4-6 GB | small | CUDA int8_fp16 | up to 4b |
 | CPU 8+ cores | small | CPU int8 | up to 8b |

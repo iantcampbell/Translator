@@ -43,6 +43,8 @@ class WhisperASR:
         kwargs = {}
         if profile.cpu_threads:
             kwargs["cpu_threads"] = profile.cpu_threads
+        self.device = profile.asr_device
+        self.fallback_reason = ""     # why the GPU could not be used (empty: running where asked)
         try:
             self.model = WhisperModel(model, device=profile.asr_device,
                                       compute_type=profile.asr_compute_type, **kwargs)
@@ -51,6 +53,8 @@ class WhisperASR:
                 raise
             log.warning("CUDA load failed (%s); falling back to CPU int8", exc)
             self.model = WhisperModel(model, device="cpu", compute_type="int8")
+            self.device = "cpu"
+            self.fallback_reason = "GPU out of memory" if "out of memory" in str(exc).lower() else str(exc)
         self.model_name = model
 
     def _run(self, audio: np.ndarray, mode: LatencyMode, language: str | None, prompt: str | None):

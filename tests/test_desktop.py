@@ -70,6 +70,7 @@ def test_terminal_mode_replays_a_file(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(backends, "Diarizer", tp.FakeDiarizer)
     monkeypatch.setattr(ollama_client, "OllamaTranslator", tp.FakeTranslator)
     monkeypatch.setattr(ollama_client, "list_models", lambda url: ["qwen2.5:7b"])
+    monkeypatch.setattr(ollama_client, "unload_other_models", lambda url, keep: [])
     monkeypatch.setattr(segmod, "webrtcvad", None)
 
     wav = tmp_path / "call.wav"
