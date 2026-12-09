@@ -21,6 +21,11 @@
   through a long line. When a retry is needed, the model is told what was wrong (e.g. "your
   reply contained Chinese characters") instead of being asked the same thing again.
 
+### Speakers
+- **Speakers reset every time the app is closed.** Names and voices given in the Speakers
+  panel are no longer saved to `settings.json`, and any saved by older versions are ignored.
+  While the app stays open they still carry over Stop/Start.
+
 ### Thinking mode
 - **Think** checkbox next to the model on the main window, off by default. It lets models
   with a thinking mode (qwen3, deepseek-r1, gpt-oss, gemma4…) reason before they translate.

@@ -176,6 +176,7 @@ longest segment and the Whisper beam size, and sets how many previous lines the 
 ## Known limits / next steps
 
 * One speaker per utterance. When two people talk over each other, the louder one gets the line.
-* Speaker identity is kept per session only. Names and voices carry over by detection order.
+* Speakers reset every time the app is closed. While it stays open, names and voices carry over
+  Stop/Start by detection order, so after a restart of captions "Speaker 1" may be a different person.
 * faster-whisper uses the GPU on NVIDIA only. A whisper.cpp backend (AMD and Intel GPUs via Vulkan) is a possible next step.
 * Your own microphone isn't translated.

@@ -21,11 +21,13 @@ def test_settings_roundtrip(tmp_path):
     s.speakers["Speaker 1"] = SpeakerOverride(name="Bà Lan", voice="en_US-amy-medium")
     s.save(p)
     raw = json.loads(p.read_text())
+    assert "speakers" not in raw                     # speakers are never saved
     raw["unknown_future_key"] = 1
+    raw["speakers"] = {"Speaker 2": {"name": "Old name", "voice": ""}}   # written by an older version
     p.write_text(json.dumps(raw))
     s2 = Settings.load(p)
     assert s2.target_language == "fr" and s2.duck_volume == 30
-    assert s2.speakers["Speaker 1"].name == "Bà Lan"
+    assert s2.speakers == {}                         # speakers reset on every launch
     assert not s2.tts_allowed()
 
 
